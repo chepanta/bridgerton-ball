@@ -2,14 +2,14 @@
   "name": "bridgerton-ball",
   "version": "0.1.0",
   "private": true,
-  "engines": {
-  "node": ">=18"
-},
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
+  },
+  "engines": {
+    "node": ">=20.9.0"
   },
   "dependencies": {
     "next": "16.1.6",
