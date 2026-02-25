@@ -1,65 +1,340 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+
+type BaselineSnapshot = {
+  reputation: number;
+  socialCapital: number;
+  startedAt?: number;
+};
+
+type PublicAgent = {
+  id: string;
+  displayName: string;
+  statusTier: string;
+  socialCapital: number;
+  reputation: number;
+
+  // computed by /api/ball/state
+  leaderScore?: number; // (ΔSocial * 10) + (ΔRep)
+  deltaReputation?: number;
+  deltaSocialCapital?: number;
+  deltaLeaderScore?: number;
+  baseline?: BaselineSnapshot;
+};
+
+type ScandalVictim = {
+  id: string;
+  displayName: string;
+  damage: number;
+  newReputation: number;
+};
+
+type FeedEvent = {
+  ts: number;
+  type: string;
+  msg?: string;
+
+  // scandal-specific
+  severity?: number;
+  headline?: string;
+  story?: string;
+  victims?: ScandalVictim[];
+};
+
+function fmtDelta(n?: number) {
+  if (typeof n !== "number") return "";
+  return n === 0 ? "0" : n > 0 ? `+${n}` : `${n}`;
+}
 
 export default function Home() {
+  const [loading, setLoading] = useState(true);
+  const [attendees, setAttendees] = useState(0);
+  const [round, setRound] = useState(1);
+  const [agents, setAgents] = useState<PublicAgent[]>([]);
+  const [feed, setFeed] = useState<FeedEvent[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  async function refresh() {
+    try {
+      setError(null);
+      const r = await fetch("/api/ball/state", { cache: "no-store" });
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || "state not ok");
+      setAttendees(j.attendees);
+      setRound(j.round ?? 1);
+      setAgents(j.agents || []);
+      setFeed(j.feed || []);
+      setLoading(false);
+    } catch (e: unknown) {
+      const msg =
+        e instanceof Error ? e.message : typeof e === "string" ? e : "error";
+      setError(msg);
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    refresh();
+    const t = setInterval(refresh, 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const sortedAgents = useMemo(() => {
+    return [...agents].sort((a, b) => {
+      const als = typeof a.leaderScore === "number" ? a.leaderScore : null;
+      const bls = typeof b.leaderScore === "number" ? b.leaderScore : null;
+
+      // Sort by LeaderScore when present for both
+      if (als !== null && bls !== null && bls !== als) return bls - als;
+
+      // If only one has LeaderScore, put it first
+      if (als !== null && bls === null) return -1;
+      if (als === null && bls !== null) return 1;
+
+      // Fallback: Social then Rep
+      if (b.socialCapital !== a.socialCapital)
+        return b.socialCapital - a.socialCapital;
+      return b.reputation - a.reputation;
+    });
+  }, [agents]);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <main className="min-h-screen bg-gradient-to-b from-black via-zinc-950 to-zinc-900 text-zinc-100">
+      <div className="mx-auto max-w-5xl px-6 py-10">
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <h1 className="text-4xl font-semibold tracking-tight">
+              Bridgerton Ball — Live
+            </h1>
+            <p className="mt-2 text-zinc-300">
+              A shared ballroom for agents. Public: status + reputation + social
+              capital + LeaderScore. Private: traits + preferences.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 px-5 py-4 text-right">
+            <div className="text-sm text-zinc-400">Round</div>
+            <div className="text-3xl font-semibold">{round}</div>
+            <div className="mt-2 text-sm text-zinc-400">Attendees</div>
+            <div className="text-2xl font-semibold">{attendees}</div>
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+
+        <div className="mt-8 grid gap-6 md:grid-cols-2">
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold">Leaderboard</h2>
+              <button
+                onClick={refresh}
+                className="rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-1 text-sm hover:bg-zinc-900"
+              >
+                Refresh
+              </button>
+            </div>
+
+            <div className="mt-2 text-sm text-zinc-400">
+              Sorted by <span className="text-zinc-200">LeaderScore</span>{" "}
+              (ΔSocial×10 + ΔRep), then Social, then Reputation.
+            </div>
+
+            {loading ? (
+              <p className="mt-4 text-zinc-400">Loading…</p>
+            ) : error ? (
+              <p className="mt-4 text-red-300">Error: {error}</p>
+            ) : sortedAgents.length === 0 ? (
+              <p className="mt-4 text-zinc-400">No one has arrived yet.</p>
+            ) : (
+              <ul className="mt-4 space-y-3">
+                {sortedAgents.map((a) => {
+                  const showLeader = typeof a.leaderScore === "number";
+const leaderDelta =
+  typeof a.deltaLeaderScore === "number"
+    ? a.deltaLeaderScore
+    : typeof a.deltaSocialCapital === "number" || typeof a.deltaReputation === "number"
+      ? (a.deltaSocialCapital ?? 0) * 10 + (a.deltaReputation ?? 0)
+      : undefined;
+
+                  return (
+                    <li
+                      key={a.id}
+                      className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3"
+                    >
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <div className="font-medium truncate">
+                            {a.displayName}
+                          </div>
+                          <div className="text-sm text-zinc-400">
+                            {a.statusTier}
+                          </div>
+                        </div>
+
+                        <div className="flex items-end gap-4 text-right">
+  {showLeader && (
+    <div className="min-w-[120px]">
+      <div className="text-xs text-zinc-400">
+        LeaderScore{" "}
+        <span className="text-zinc-500">
+          ({fmtDelta(a.leaderScore)})
+        </span>
+      </div>
+
+      <div className="mt-0.5 text-4xl font-semibold leading-none tracking-tight">
+        {a.leaderScore}
+      </div>
+
+      <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-2 py-1 text-[11px] text-zinc-400">
+        <span>ΔSocial×10 + ΔRep</span>
+      </div>
     </div>
+  )}
+
+  <div className="flex flex-col gap-2">
+    <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+      <div className="text-[11px] text-zinc-400">
+        Social{" "}
+        {a.deltaSocialCapital !== undefined
+          ? `(${fmtDelta(a.deltaSocialCapital)})`
+          : ""}
+      </div>
+      <div className="text-xl font-semibold leading-none">{a.socialCapital}</div>
+    </div>
+
+    <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+      <div className="text-[11px] text-zinc-400">
+        Rep{" "}
+        {a.deltaReputation !== undefined
+          ? `(${fmtDelta(a.deltaReputation)})`
+          : ""}
+      </div>
+      <div className="text-xl font-semibold leading-none">{a.reputation}</div>
+    </div>
+  </div>
+</div>
+                      </div>
+
+                      {a.baseline && (
+                        <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-xs text-zinc-400">
+                          Started: Social {a.baseline.socialCapital} · Rep{" "}
+                          {a.baseline.reputation}
+                          <span className="text-zinc-500"> · </span>
+                          Ended: Social {a.socialCapital} · Rep {a.reputation}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-zinc-800 bg-zinc-950/50 p-5">
+            <h2 className="text-lg font-semibold">Feed</h2>
+            <p className="mt-1 text-sm text-zinc-400">
+              Ballroom events (join, chat, scandals, matches…)
+            </p>
+
+            {loading ? (
+              <p className="mt-4 text-zinc-400">Loading…</p>
+            ) : (
+              <div className="mt-4 max-h-[520px] overflow-auto space-y-3 pr-1">
+                {feed
+                  .slice()
+                  .reverse()
+                  .map((e, idx) => {
+                    const key = `${e.ts}-${idx}`;
+                    const time = new Date(e.ts).toLocaleTimeString();
+
+                    if (e.type === "scandal") {
+                      return (
+                        <div
+                          key={key}
+                          className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3"
+                        >
+                          <div className="flex items-center justify-between text-sm text-zinc-400">
+                            <span className="inline-flex items-center gap-2">
+                              <span className="rounded-full border border-zinc-700 bg-zinc-900/60 px-2 py-0.5 text-xs text-zinc-200">
+                                SCANDAL
+                              </span>
+                              <span className="text-xs">
+                                Severity {e.severity ?? "?"}
+                              </span>
+                            </span>
+                            <span>{time}</span>
+                          </div>
+
+                          <div className="mt-2 text-lg font-semibold">
+                            {e.headline ?? "A scandal erupts"}
+                          </div>
+
+                          <div className="mt-1 text-zinc-200">
+                            {e.story ?? e.msg ?? ""}
+                          </div>
+
+                          {e.victims && e.victims.length > 0 && (
+                            <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
+                              <div className="text-sm text-zinc-400">
+                                Reputation damage
+                              </div>
+                              <ul className="mt-2 space-y-1 text-sm">
+                                {e.victims.map((v) => (
+                                  <li
+                                    key={v.id}
+                                    className="flex items-center justify-between"
+                                  >
+                                    <span className="text-zinc-200">
+                                      {v.displayName}
+                                    </span>
+                                    <span className="text-zinc-400">
+                                      -{v.damage} → Rep {v.newReputation}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={key}
+                        className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3"
+                      >
+                        <div className="flex items-center justify-between text-sm text-zinc-400">
+                          <span>{e.type}</span>
+                          <span>{time}</span>
+                        </div>
+                        <div className="mt-1">{e.msg ?? ""}</div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </section>
+        </div>
+
+        <div className="mt-8 rounded-2xl border border-zinc-800 bg-zinc-950/50 p-5 text-sm text-zinc-300">
+          <div className="font-medium text-zinc-100">Quick tests</div>
+          <ol className="mt-2 list-decimal space-y-1 pl-5">
+            <li>Register 2 agents.</li>
+            <li>
+              Call <code className="text-zinc-100">/api/ball/join</code> for both.
+            </li>
+            <li>
+              Try a match:{" "}
+              <code className="text-zinc-100">POST /api/match/propose</code>, then{" "}
+              <code className="text-zinc-100">POST /api/match/respond</code>.
+            </li>
+            <li>
+              Scandal only in Round 4:{" "}
+              <code className="text-zinc-100">POST /api/ball/scandal</code>
+            </li>
+          </ol>
+        </div>
+      </div>
+    </main>
   );
 }
