@@ -3,6 +3,8 @@ import { store } from "@/lib/store";
 import { requireAgent } from "@/lib/auth";
 import { rateLimit } from "@/lib/ratelimit";
 import { withIdempotency } from "@/lib/idempotency";
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
   try {

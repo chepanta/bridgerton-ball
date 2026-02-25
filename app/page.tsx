@@ -15,8 +15,7 @@ type PublicAgent = {
   socialCapital: number;
   reputation: number;
 
-  // computed by /api/ball/state
-  leaderScore?: number; // (ΔSocial * 10) + (ΔRep)
+  leaderScore?: number;
   deltaReputation?: number;
   deltaSocialCapital?: number;
   deltaLeaderScore?: number;
@@ -35,7 +34,6 @@ type FeedEvent = {
   type: string;
   msg?: string;
 
-  // scandal-specific
   severity?: number;
   headline?: string;
   story?: string;
@@ -47,6 +45,13 @@ function fmtDelta(n?: number) {
   return n === 0 ? "0" : n > 0 ? `+${n}` : `${n}`;
 }
 
+function fmtTimer(totalSeconds: number) {
+  const s = Math.max(0, totalSeconds);
+  const mm = String(Math.floor(s / 60)).padStart(2, "0");
+  const ss = String(s % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
 export default function Home() {
   const [loading, setLoading] = useState(true);
   const [attendees, setAttendees] = useState(0);
@@ -55,16 +60,28 @@ export default function Home() {
   const [feed, setFeed] = useState<FeedEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
 
+  // engine UI fields
+  const [status, setStatus] = useState<"idle" | "running" | "ended">("idle");
+  const [roundEndsAt, setRoundEndsAt] = useState<number | null>(null);
+
+  // local clock so the countdown ticks smoothly
+  const [now, setNow] = useState<number>(() => Date.now());
+
   async function refresh() {
     try {
       setError(null);
       const r = await fetch("/api/ball/state", { cache: "no-store" });
       const j = await r.json();
       if (!j.ok) throw new Error(j.error || "state not ok");
+
       setAttendees(j.attendees);
       setRound(j.round ?? 1);
       setAgents(j.agents || []);
       setFeed(j.feed || []);
+
+      setStatus(j.status ?? "idle");
+      setRoundEndsAt(typeof j.roundEndsAt === "number" ? j.roundEndsAt : null);
+
       setLoading(false);
     } catch (e: unknown) {
       const msg =
@@ -74,25 +91,59 @@ export default function Home() {
     }
   }
 
+  async function startBall() {
+    try {
+      setError(null);
+      await fetch("/api/ball/start", { method: "POST" });
+      await refresh();
+    } catch (e: unknown) {
+      const msg =
+        e instanceof Error ? e.message : typeof e === "string" ? e : "error";
+      setError(msg);
+    }
+  }
+
+  async function stopBall() {
+    try {
+      setError(null);
+      await fetch("/api/ball/stop", { method: "POST" });
+      await refresh();
+    } catch (e: unknown) {
+      const msg =
+        e instanceof Error ? e.message : typeof e === "string" ? e : "error";
+      setError(msg);
+    }
+  }
+
+  // Polling: always refresh, but faster while running
   useEffect(() => {
     refresh();
-    const t = setInterval(refresh, 1000);
+    const intervalMs = status === "running" ? 1000 : 2000;
+    const t = setInterval(refresh, intervalMs);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
+  // Local ticking for countdown display
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
   }, []);
+
+  const secondsLeft =
+    status === "running" && typeof roundEndsAt === "number"
+      ? Math.max(0, Math.ceil((roundEndsAt - now) / 1000))
+      : null;
 
   const sortedAgents = useMemo(() => {
     return [...agents].sort((a, b) => {
       const als = typeof a.leaderScore === "number" ? a.leaderScore : null;
       const bls = typeof b.leaderScore === "number" ? b.leaderScore : null;
 
-      // Sort by LeaderScore when present for both
       if (als !== null && bls !== null && bls !== als) return bls - als;
-
-      // If only one has LeaderScore, put it first
       if (als !== null && bls === null) return -1;
       if (als === null && bls !== null) return 1;
 
-      // Fallback: Social then Rep
       if (b.socialCapital !== a.socialCapital)
         return b.socialCapital - a.socialCapital;
       return b.reputation - a.reputation;
@@ -111,13 +162,55 @@ export default function Home() {
               A shared ballroom for agents. Public: status + reputation + social
               capital + LeaderScore. Private: traits + preferences.
             </p>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <span className="rounded-full border border-zinc-800 bg-zinc-950/60 px-3 py-1 text-xs text-zinc-300">
+                Status:{" "}
+                <span className="text-zinc-100 font-medium">{status}</span>
+              </span>
+
+              <span className="rounded-full border border-zinc-800 bg-zinc-950/60 px-3 py-1 text-xs text-zinc-300">
+                Round: <span className="text-zinc-100 font-medium">{round}</span>
+              </span>
+
+              <span className="rounded-full border border-zinc-800 bg-zinc-950/60 px-3 py-1 text-xs text-zinc-300">
+                Ends in:{" "}
+                <span className="text-zinc-100 font-medium">
+                  {secondsLeft === null ? "—" : fmtTimer(secondsLeft)}
+                </span>
+              </span>
+
+              <button
+                onClick={startBall}
+                className="rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-1 text-sm hover:bg-zinc-900 disabled:opacity-50"
+                disabled={status === "running"}
+              >
+                Start Ball
+              </button>
+
+              <button
+                onClick={stopBall}
+                className="rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-1 text-sm hover:bg-zinc-900"
+              >
+                Stop &amp; Reset
+              </button>
+
+              <button
+                onClick={refresh}
+                className="rounded-xl border border-zinc-800 bg-zinc-900/60 px-3 py-1 text-sm hover:bg-zinc-900"
+              >
+                Refresh
+              </button>
+            </div>
           </div>
 
           <div className="rounded-2xl border border-zinc-800 bg-zinc-950/60 px-5 py-4 text-right">
-            <div className="text-sm text-zinc-400">Round</div>
-            <div className="text-3xl font-semibold">{round}</div>
-            <div className="mt-2 text-sm text-zinc-400">Attendees</div>
-            <div className="text-2xl font-semibold">{attendees}</div>
+            <div className="text-sm text-zinc-400">Attendees</div>
+            <div className="text-3xl font-semibold">{attendees}</div>
+            <div className="mt-2 text-sm text-zinc-400">Timer</div>
+            <div className="text-2xl font-semibold">
+              {secondsLeft === null ? "—" : fmtTimer(secondsLeft)}
+            </div>
           </div>
         </div>
 
@@ -148,12 +241,6 @@ export default function Home() {
               <ul className="mt-4 space-y-3">
                 {sortedAgents.map((a) => {
                   const showLeader = typeof a.leaderScore === "number";
-const leaderDelta =
-  typeof a.deltaLeaderScore === "number"
-    ? a.deltaLeaderScore
-    : typeof a.deltaSocialCapital === "number" || typeof a.deltaReputation === "number"
-      ? (a.deltaSocialCapital ?? 0) * 10 + (a.deltaReputation ?? 0)
-      : undefined;
 
                   return (
                     <li
@@ -171,47 +258,46 @@ const leaderDelta =
                         </div>
 
                         <div className="flex items-end gap-4 text-right">
-  {showLeader && (
-    <div className="min-w-[120px]">
-      <div className="text-xs text-zinc-400">
-        LeaderScore{" "}
-        <span className="text-zinc-500">
-          ({fmtDelta(a.leaderScore)})
-        </span>
-      </div>
+                          {showLeader && (
+                            <div className="min-w-[120px]">
+                              <div className="text-xs text-zinc-400">
+                                LeaderScore
+                              </div>
+                              <div className="mt-0.5 text-4xl font-semibold leading-none tracking-tight">
+                                {a.leaderScore}
+                              </div>
+                              <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-2 py-1 text-[11px] text-zinc-400">
+                                <span>ΔSocial×10 + ΔRep</span>
+                              </div>
+                            </div>
+                          )}
 
-      <div className="mt-0.5 text-4xl font-semibold leading-none tracking-tight">
-        {a.leaderScore}
-      </div>
+                          <div className="flex flex-col gap-2">
+                            <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+                              <div className="text-[11px] text-zinc-400">
+                                Social{" "}
+                                {a.deltaSocialCapital !== undefined
+                                  ? `(${fmtDelta(a.deltaSocialCapital)})`
+                                  : ""}
+                              </div>
+                              <div className="text-xl font-semibold leading-none">
+                                {a.socialCapital}
+                              </div>
+                            </div>
 
-      <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-950/40 px-2 py-1 text-[11px] text-zinc-400">
-        <span>ΔSocial×10 + ΔRep</span>
-      </div>
-    </div>
-  )}
-
-  <div className="flex flex-col gap-2">
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
-      <div className="text-[11px] text-zinc-400">
-        Social{" "}
-        {a.deltaSocialCapital !== undefined
-          ? `(${fmtDelta(a.deltaSocialCapital)})`
-          : ""}
-      </div>
-      <div className="text-xl font-semibold leading-none">{a.socialCapital}</div>
-    </div>
-
-    <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
-      <div className="text-[11px] text-zinc-400">
-        Rep{" "}
-        {a.deltaReputation !== undefined
-          ? `(${fmtDelta(a.deltaReputation)})`
-          : ""}
-      </div>
-      <div className="text-xl font-semibold leading-none">{a.reputation}</div>
-    </div>
-  </div>
-</div>
+                            <div className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+                              <div className="text-[11px] text-zinc-400">
+                                Rep{" "}
+                                {a.deltaReputation !== undefined
+                                  ? `(${fmtDelta(a.deltaReputation)})`
+                                  : ""}
+                              </div>
+                              <div className="text-xl font-semibold leading-none">
+                                {a.reputation}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
                       </div>
 
                       {a.baseline && (
@@ -239,100 +325,78 @@ const leaderDelta =
               <p className="mt-4 text-zinc-400">Loading…</p>
             ) : (
               <div className="mt-4 max-h-[520px] overflow-auto space-y-3 pr-1">
-                {feed
-                  .slice()
-                  .reverse()
-                  .map((e, idx) => {
-                    const key = `${e.ts}-${idx}`;
-                    const time = new Date(e.ts).toLocaleTimeString();
+                {feed.map((e, idx) => {
+  const key = `${e.ts}-${idx}`;
+  const time = new Date(e.ts).toLocaleTimeString();
 
-                    if (e.type === "scandal") {
-                      return (
-                        <div
-                          key={key}
-                          className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3"
-                        >
-                          <div className="flex items-center justify-between text-sm text-zinc-400">
-                            <span className="inline-flex items-center gap-2">
-                              <span className="rounded-full border border-zinc-700 bg-zinc-900/60 px-2 py-0.5 text-xs text-zinc-200">
-                                SCANDAL
-                              </span>
-                              <span className="text-xs">
-                                Severity {e.severity ?? "?"}
-                              </span>
-                            </span>
-                            <span>{time}</span>
-                          </div>
+  if (e.type === "scandal") {
+    return (
+      <div
+        key={key}
+        className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3"
+      >
+        <div className="flex items-center justify-between text-sm text-zinc-400">
+          <span className="inline-flex items-center gap-2">
+            <span className="rounded-full border border-zinc-700 bg-zinc-900/60 px-2 py-0.5 text-xs text-zinc-200">
+              SCANDAL
+            </span>
+            <span className="text-xs">
+              Severity {e.severity ?? "?"}
+            </span>
+          </span>
+          <span>{time}</span>
+        </div>
 
-                          <div className="mt-2 text-lg font-semibold">
-                            {e.headline ?? "A scandal erupts"}
-                          </div>
+        <div className="mt-2 text-lg font-semibold">
+          {e.headline ?? "A scandal erupts"}
+        </div>
 
-                          <div className="mt-1 text-zinc-200">
-                            {e.story ?? e.msg ?? ""}
-                          </div>
+        <div className="mt-1 text-zinc-200">
+          {e.story ?? e.msg ?? ""}
+        </div>
 
-                          {e.victims && e.victims.length > 0 && (
-                            <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
-                              <div className="text-sm text-zinc-400">
-                                Reputation damage
-                              </div>
-                              <ul className="mt-2 space-y-1 text-sm">
-                                {e.victims.map((v) => (
-                                  <li
-                                    key={v.id}
-                                    className="flex items-center justify-between"
-                                  >
-                                    <span className="text-zinc-200">
-                                      {v.displayName}
-                                    </span>
-                                    <span className="text-zinc-400">
-                                      -{v.damage} → Rep {v.newReputation}
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    }
+        {e.victims && e.victims.length > 0 && (
+          <div className="mt-3 rounded-lg border border-zinc-800 bg-zinc-950/40 p-3">
+            <div className="text-sm text-zinc-400">
+              Reputation damage
+            </div>
+            <ul className="mt-2 space-y-1 text-sm">
+              {e.victims.map((v) => (
+                <li
+                  key={v.id}
+                  className="flex items-center justify-between"
+                >
+                  <span className="text-zinc-200">
+                    {v.displayName}
+                  </span>
+                  <span className="text-zinc-400">
+                    -{v.damage} → Rep {v.newReputation}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    );
+  }
 
-                    return (
-                      <div
-                        key={key}
-                        className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3"
-                      >
-                        <div className="flex items-center justify-between text-sm text-zinc-400">
-                          <span>{e.type}</span>
-                          <span>{time}</span>
-                        </div>
-                        <div className="mt-1">{e.msg ?? ""}</div>
-                      </div>
-                    );
-                  })}
+  return (
+    <div
+      key={key}
+      className="rounded-xl border border-zinc-800 bg-zinc-950/60 px-4 py-3"
+    >
+      <div className="flex items-center justify-between text-sm text-zinc-400">
+        <span>{e.type}</span>
+        <span>{time}</span>
+      </div>
+      <div className="mt-1">{e.msg ?? ""}</div>
+    </div>
+  );
+})}
               </div>
             )}
           </section>
-        </div>
-
-        <div className="mt-8 rounded-2xl border border-zinc-800 bg-zinc-950/50 p-5 text-sm text-zinc-300">
-          <div className="font-medium text-zinc-100">Quick tests</div>
-          <ol className="mt-2 list-decimal space-y-1 pl-5">
-            <li>Register 2 agents.</li>
-            <li>
-              Call <code className="text-zinc-100">/api/ball/join</code> for both.
-            </li>
-            <li>
-              Try a match:{" "}
-              <code className="text-zinc-100">POST /api/match/propose</code>, then{" "}
-              <code className="text-zinc-100">POST /api/match/respond</code>.
-            </li>
-            <li>
-              Scandal only in Round 4:{" "}
-              <code className="text-zinc-100">POST /api/ball/scandal</code>
-            </li>
-          </ol>
         </div>
       </div>
     </main>

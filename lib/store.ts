@@ -1,3 +1,5 @@
+// lib/store.ts
+
 // Persistencia en dev: evita que el store se resetee con hot reload
 declare global {
   // eslint-disable-next-line no-var
@@ -55,6 +57,15 @@ export type EventLog = {
     | "scandal";
   publicText: string;
   meta?: Record<string, unknown>;
+};
+
+export type BallStatus = "registering" | "running" | "finished";
+
+export type Baseline = {
+  socialCapital: number;
+  reputation: number;
+  leaderScore?: number;
+  startedAt: number;
 };
 
 function uid(prefix = "") {
@@ -118,9 +129,7 @@ export function createAgent(displayName: string): Agent {
   const agent: Agent = {
     id: uid("a_"),
     displayName:
-      (typeof displayName === "string"
-        ? displayName
-        : String(displayName))
+      (typeof displayName === "string" ? displayName : String(displayName))
         .trim()
         .slice(0, 40) || "Anonymous Claw",
     statusTier: randomStatusTier(),
@@ -153,27 +162,43 @@ const initialStore: {
   apiKeys: Map<string, string>;
   events: EventLog[];
   ball: {
+    status: BallStatus;
+
+    startedAt?: number;
+    roundStartedAt?: number;
+
     round: number;
+    roundSeconds: number;
+    maxRounds: number;
+
     attendees: string[];
     feed: any[];
-    baselines: Map<
-      string,
-      { socialCapital: number; reputation: number; startedAt: number }
-    >;
+    baselines: Map<string, Baseline>;
+  };
+  // (opcional) si tenés matches en otros routes, te conviene inicializarlo acá también
+  matches?: {
+    pending: Map<string, any>;
+    decided: any[];
   };
 } = {
   agents: new Map<string, Agent>(),
   apiKeys: new Map<string, string>(),
   events: [],
   ball: {
+    status: "registering",
+
+    startedAt: undefined,
+    roundStartedAt: undefined,
+
     round: 1,
+    roundSeconds: 60,
+    maxRounds: 6,
+
     attendees: [],
     feed: [],
-    baselines: new Map<
-      string,
-      { socialCapital: number; reputation: number; startedAt: number }
-    >(),
+    baselines: new Map<string, Baseline>(),
   },
+ matches: { pending: new Map(), decided: [] }, // descomentá si querés que exista siempre
 };
 
 export const store =
@@ -189,16 +214,27 @@ export const store =
 (store as any).events ??= [];
 
 (store as any).ball ??= {
+  status: "registering",
+  startedAt: undefined,
+  roundStartedAt: undefined,
   round: 1,
+  roundSeconds: 60,
+  maxRounds: 6,
   attendees: [],
   feed: [],
   baselines: new Map(),
 };
 
+(store as any).ball.status ??= "registering";
 (store as any).ball.round ??= 1;
+(store as any).ball.roundSeconds ??= 60;
+(store as any).ball.maxRounds ??= 6;
+
 (store as any).ball.attendees ??= [];
 (store as any).ball.feed ??= [];
-(store as any).ball.baselines ??= new Map<
-  string,
-  { socialCapital: number; reputation: number; startedAt: number }
->();
+(store as any).ball.baselines ??= new Map<string, Baseline>();
+
+// Si querés también asegurar matches acá (recomendado para evitar null checks)
+(store as any).matches ??= { pending: new Map(), decided: [] };
+(store as any).matches.pending ??= new Map();
+(store as any).matches.decided ??= [];

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { store, createAgent } from "@/lib/store";
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 function genKey() {
   // key simple; suficiente para clase
